@@ -6,7 +6,7 @@ An ESP32-based autonomous navigation system that guides a mobile vehicle toward 
 
 The vehicle receives its own coordinates and the target user's coordinates through MQTT. It calculates the distance between the two points using the Haversine formula and controls its motors to determine a direction that progressively reduces the distance to the target.
 
-Instead of relying on a conventional navigation or path-planning algorithm, the system uses an iterative search strategy: the vehicle tests movement in different directions, evaluates the resulting change in distance, selects the best-performing heading, and continues moving along that heading until a better direction is found which is iteratively found.
+Instead of relying on a conventional navigation or path-planning algorithm, the system uses an iterative search strategy: the vehicle tests movement in different directions, evaluates the resulting change in distance, selects the best-performing heading, and continues moving along that heading until a better direction is iteratively found.
 
 ## Key Features
 
