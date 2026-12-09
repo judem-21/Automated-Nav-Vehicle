@@ -27,6 +27,47 @@
   const int p3 = 26; // right backward
   const int p4 = 27; // right forward
 
+  // ---------------- Rule-based speed response to delayed GPS/MQTT updates ----------------
+  // Set this slightly above the normal interval at which the phone publishes AGV coordinates.
+  const unsigned long POSITION_UPDATE_DELAY_MS = 3000UL;
+  const int NORMAL_MOTOR_DUTY = 255;   // 8-bit PWM: full duty
+  const int REDUCED_MOTOR_DUTY = 150;  // 8-bit PWM: reduced duty; calibrate for your motors
+
+  unsigned long lastAgvUpdateMs = 0;
+  bool hasReceivedAgvUpdate = false;
+
+  // Track which H-bridge inputs are active so their PWM duty can be updated while moving.
+  bool p1_active = false;
+  bool p2_active = false;
+  bool p3_active = false;
+  bool p4_active = false;
+  bool speedReductionActive = false;
+
+  bool positionUpdateDelayed() {
+    return hasReceivedAgvUpdate &&
+           (millis() - lastAgvUpdateMs > POSITION_UPDATE_DELAY_MS);
+  }
+
+  void applyMotorOutputs() {
+    bool delayed = positionUpdateDelayed();
+    int duty = delayed ? REDUCED_MOTOR_DUTY : NORMAL_MOTOR_DUTY;
+
+    if (delayed != speedReductionActive) {
+      speedReductionActive = delayed;
+      if (delayed) {
+        Serial.println("[RULE-BASED RESPONSE] Position updates delayed: reducing motor speed.");
+      } else {
+        Serial.println("[RULE-BASED RESPONSE] Position updates resumed: restoring normal motor speed.");
+      }
+    }
+
+    // analogWrite() provides PWM on ESP32 Arduino output pins (0-255 at 8-bit resolution).
+    analogWrite(p1, p1_active ? duty : 0);
+    analogWrite(p2, p2_active ? duty : 0);
+    analogWrite(p3, p3_active ? duty : 0);
+    analogWrite(p4, p4_active ? duty : 0);
+  }
+
   // -------------- Navigation tuning (CALIBRATE) --------------
   const float MOVE_TEST_SECONDS = 13.0;      // how long to move forward when testing (seconds)
   const float MOVE_CONTINUE_SECONDS = 30.0;  // new: how long to move forward in continue-forward mode (seconds)
@@ -68,6 +109,8 @@
       Serial.print("Target: "); Serial.print(lat,6); Serial.print(", "); Serial.println(lon,6);
     } else if (String(topic) == topic_agv) {
       agvData.latitude = lat; agvData.longitude = lon;
+      lastAgvUpdateMs = millis();
+      hasReceivedAgvUpdate = true;
     }
   }
 
@@ -105,13 +148,14 @@
   }
 
   // ---------------- Motor primitives ----------------
-  void leftForward()  { digitalWrite(p3,HIGH);digitalWrite(p4,LOW); }
-  void leftBackward() { digitalWrite(p3, LOW);  digitalWrite(p4, HIGH); }
-  void leftStop()     { digitalWrite(p3, LOW);  digitalWrite(p4, LOW);  }
+  // Direction states are unchanged; applyMotorOutputs() controls their PWM duty.
+  void leftForward()  { p3_active = true;  p4_active = false; applyMotorOutputs(); }
+  void leftBackward() { p3_active = false; p4_active = true;  applyMotorOutputs(); }
+  void leftStop()     { p3_active = false; p4_active = false; applyMotorOutputs(); }
 
-  void rightForward() { digitalWrite(p1, HIGH); digitalWrite(p2, LOW); }
-  void rightBackward(){ digitalWrite(p1, LOW);  digitalWrite(p2, HIGH); }
-  void rightStop()    { digitalWrite(p1, LOW);  digitalWrite(p2, LOW);  }
+  void rightForward() { p1_active = true;  p2_active = false; applyMotorOutputs(); }
+  void rightBackward(){ p1_active = false; p2_active = true;  applyMotorOutputs(); }
+  void rightStop()    { p1_active = false; p2_active = false; applyMotorOutputs(); }
 
   void stopAllMotors() { leftStop(); rightStop(); }
 
@@ -120,7 +164,7 @@
     unsigned long start = millis();
     leftForward(); rightForward();
     while (millis() - start < (unsigned long)(seconds * 1000.0)) {
-      client.loop(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
+      client.loop(); applyMotorOutputs(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
     }
     stopAllMotors();
   }
@@ -128,7 +172,7 @@
     unsigned long start = millis();
     leftBackward(); rightBackward();
     while (millis() - start < (unsigned long)(seconds * 1000.0)) {
-      client.loop(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
+      client.loop(); applyMotorOutputs(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
     }
     stopAllMotors();
   }
@@ -137,7 +181,7 @@
     unsigned long start = millis();
     leftBackward(); rightForward(); // pivot left (CCW)
     while (millis() - start < (unsigned long)ms) {
-      client.loop(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
+      client.loop(); applyMotorOutputs(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
     }
     stopAllMotors();
   }
@@ -146,7 +190,7 @@
     unsigned long start = millis();
     leftForward(); rightBackward(); // pivot right (CW)
     while (millis() - start < (unsigned long)ms) {
-      client.loop(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
+      client.loop(); applyMotorOutputs(); delay(MOTOR_ON_TIME_LOOP_DELAY_MS);
     }
     stopAllMotors();
   }
